@@ -1,0 +1,40 @@
+{
+  "name": "buffer-product-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Independent local TypeScript + React + GraphQL + MCP + SQLite product workbench exploring Queue Planner, Campaign Review with Versioned Approvals, and Content Experiments for Buffer.",
+  "scripts": {
+    "dev": "tsx src/server/index.ts",
+    "dev:client": "vite",
+    "build": "npm run build:client && npm run build:server",
+    "build:client": "vite build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "start": "node dist/server/server/index.js",
+    "mcp": "tsx src/mcp/server.ts",
+    "mcp:verify": "tsx scripts/verify-mcp-client.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fontsource/figtree": "^5.3.1",
+    "@fontsource/inter": "^5.3.1",
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "express": "^5.1.0",
+    "graphql": "^16.10.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.1",
+    "@types/node": "^22.15.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.3"
+  }
+}

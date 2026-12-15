@@ -17,7 +17,7 @@ npm start
 BUFFER_REVIEWER_PASSCODE="choose-a-local-passcode" npm start
 ```
 
-Open `http://127.0.0.1:4173` to walk through all three tabs. Every page load starts in **preview-only mode** with no reviewer session cookie. To approve and apply a Queue Planner preview, click **Reviewer Sign-In** in the top bar and enter the passcode you set in `BUFFER_REVIEWER_PASSCODE`. You can click **Reset Demo** at any time to restore the initial launch week.
+Open `http://127.0.0.1:4173` to walk through all three tabs. An unsigned browser starts in **preview-only mode** with no reviewer session cookie. To approve and apply a Queue Planner preview, click **Reviewer Sign-In** in the top bar and enter the passcode you set in `BUFFER_REVIEWER_PASSCODE`. You can click **Reset Demo** at any time to restore the initial launch week.
 
 If you prefer verifying from the terminal:
 
@@ -25,7 +25,7 @@ If you prefer verifying from the terminal:
 # Typecheck client + server
 npm run typecheck
 
-# Run all 10 integration & regression tests (stale previews, occupied-slot undo, auth boundary, experiments, MCP)
+# Run all 11 integration & regression tests (stale previews, occupied-slot undo, auth boundary, experiments, MCP)
 npm test
 
 # Run the standalone MCP client parity & auth-boundary check
@@ -62,27 +62,25 @@ Approving a campaign shouldn't mean approving a moving target. This screen group
 
 If a teammate edits the LinkedIn destination URL after sign-off, **only LinkedIn** moves to the focused re-approval card (`v1 -> v2`) showing the exact before/after link diff next to a rendered synthetic preview. Instagram and Threads stay cleanly summarized as `Approved v1` with their original hashes intact.
 
-Stale approvals (`Try Stale Approve (v1)`) are rejected with `STALE_REVIEW_VERSION` (`409`), and deterministic channel preflight keeps hard blockers (such as missing Instagram media or over-limit Threads copy) visually distinct from advisory notes (such as LinkedIn rendering an uploaded image instead of an automatic link preview card).
+Stale approvals (`Try approval from v1`) are rejected with `STALE_REVIEW_VERSION` (`409`), and deterministic channel preflight keeps hard blockers (such as missing Instagram media or over-limit Threads copy) visually distinct from advisory notes (such as LinkedIn rendering an uploaded image instead of an automatic link preview card).
 
 ![Campaign Review with LinkedIn awaiting re-approval](docs/screenshots/2-campaign-review.png)
 
 ### 3. Content Experiments (Same-Age Snapshots + Plan Next Trial)
 
-Comparing raw lifetime engagement across posts published days apart is one of the easiest traps in social analytics. In the default **Incomplete Cohort**, older morning carousels (`300h` average age) look far ahead of afternoon carousels (`38h` average age) on raw lifetime totals (`148` vs. `73.7` engagements) — purely because morning posts have had over a week longer to accumulate clicks.
+Comparing raw lifetime engagement across posts published days apart is one of the easiest traps in social analytics. In the default **In progress**, older morning carousels (`300h` average age) look far ahead of afternoon carousels (`38h` average age) on raw lifetime totals (`148` vs. `73.7` engagements) — purely because morning posts have had over a week longer to accumulate clicks.
 
 Instead of declaring a false winner, the experiments engine checks every post against one consistent fixture clock (`2026-05-19T21:00:00Z`), verifies `publishedAt` UTC time groups and format comparability, and requires `3` verified `48h ± 1h` snapshots per group. When two afternoon posts are still under 48 hours old, the screen leads with **Two afternoon posts still need 48-hour data**, demotes preliminary averages so they don't look like a verdict, includes an explicit non-causation guardrail, and offers **Plan Next Trial in Queue Planner** — handing `2 trial posts proposed, 3 stay pinned` straight into Tab 1 for human confirmation.
 
-Switching to **Complete 48h Cohort** shows what an honest age-matched comparison looks like once all 6 posts (`3/3` Morning vs. `3/3` Afternoon) have verified `48h` snapshots, with every underlying post expandable one level down.
+Switching to **Complete trial** shows what an honest age-matched comparison looks like once all 6 posts (`3/3` Morning vs. `3/3` Afternoon) have verified `48h` snapshots, with every underlying post expandable one level down.
 
 ![Content Experiments missing-evidence guardrail](docs/screenshots/3-content-experiments.png)
 
-## 5-minute walkthrough
+## Verify the workflows
 
-If you want to click through the whole story locally at `http://127.0.0.1:4173`:
-
-1. **Queue Planner (Tab 1):** Start signed out and click **Block Wed May 20** to see the split calendar and `3 posts move, 3 stay pinned` preview in preview-only mode. Click **Reviewer Sign-In** in the header and enter your local `BUFFER_REVIEWER_PASSCODE`. Open `http://127.0.0.1:4173` in a second tab, edit a Wednesday post (*3 Ways Small Teams Review Queues Faster*), then return to Tab 1 and click **Confirm & Apply Plan** — the server rejects the stale preview cleanly. Click **Refresh Plan**, confirm, and apply. Next, move another Instagram post into `Wed May 20 10:00` and click **Undo Last Apply** to see Undo restore LinkedIn and Threads while protecting the occupied Instagram slot. Try **Test Unresolvable Rules** to see impossible constraints leave posts explicitly unresolved.
-2. **Campaign Review (Tab 2):** Click **Approve All Ready (3)** to lock all three channels at `v1`. Click **Simulate Link Edit** on LinkedIn — only LinkedIn returns for review (`v1 -> v2`) with the exact URL diff while Instagram and Threads stay `Approved v1`. Click **Try Stale Approve (v1)** to see the `409` stale-version guard, then click **Approve LinkedIn v2**.
-3. **Content Experiments (Tab 3):** On **Incomplete Cohort**, click **Compare misleading lifetime totals** to see how raw totals skew toward older morning posts, then return to the `48h` matched view and expand **Underlying posts & 48-hour snapshots**. Switch to **Complete 48h Cohort** to inspect the age-matched `3/3` vs. `3/3` comparison (`+22.9%`), then click **Plan Next Trial in Queue Planner** to verify the `2 trial posts proposed, 3 stay pinned` preview arrives in Tab 1 awaiting explicit confirmation.
+1. **Queue** — block Wednesday and inspect three moves and three pins. Sign in as a reviewer, check the review box, apply and undo. A preview cannot allocate an already occupied time even when the daily cap permits more posts.
+2. **Campaign** — approve the ready posts and change the LinkedIn link. Try the previous approval and verify the rejection. Approve the new LinkedIn version and check that the other channels were unaffected.
+3. **Experiments** — compare lifetime with the 48-hour window. Select the completed sample and plan another trial to inspect its proposed queue slots.
 
 ## How this maps to production
 

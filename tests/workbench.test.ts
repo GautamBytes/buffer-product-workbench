@@ -817,3 +817,17 @@ describe("5. Real Local MCP Server: Preview-Only Scope & Planner Parity", () => 
     }
   }, 20000);
 });
+
+it("skips a full day even if its daily cap exceeds the number of unique slots", () => {
+  const { wb, planner } = createServices(makeTempDb());
+  try {
+    const reserve = wb.db.prepare(
+      "INSERT INTO posts(post_id,channel,title,caption,tag,scheduled_date,scheduled_time,pinned,updated_at) VALUES (?, 'linkedin','Pinned','Pinned','launch','2026-05-21',?,1,'2026-05-19')"
+    );
+    for (const t of ["09:00","15:00","11:00","13:00","17:00","16:30"]) reserve.run("pin_"+t,t);
+    const plan = planner.previewReplan({ blockedDates: ["2026-05-20"], dailyCapOverrides: {linkedin: 10} });
+    expect(plan.moves.find(m => m.postId === "post_li_product")?.toDate).toBe("2026-05-22");
+  } finally {
+    wb.close();
+  }
+});

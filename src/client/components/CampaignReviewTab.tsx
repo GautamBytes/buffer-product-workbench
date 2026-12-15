@@ -1,604 +1,367 @@
 import React, { useState } from "react";
 import {
   CHANNEL_META,
-  type ApproveVariantResult,
   type CampaignPackage,
-  type CampaignVariantReview
+  type CampaignVariantReview,
+  type VariantDiffEntry
 } from "../../shared/types.js";
 import { approveCampaignVariant, updateCampaignVariant } from "../api.js";
+import "./campaign.css";
 
 interface Props {
   campaign: CampaignPackage;
   onRefresh: () => Promise<void>;
 }
 
-const RenderedSyntheticPost: React.FC<{ variant: CampaignVariantReview }> = ({ variant }) => {
-  const meta = CHANNEL_META[variant.channel];
-  return (
-    <div className="rendered-post-preview" aria-label={`${meta.label} rendered post preview`}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-          <span className="ch-dot" style={{ background: meta.color }}>
-            {meta.shortLabel}
-          </span>
-          <div>
-            <div style={{ fontWeight: 600, fontSize: 13 }}>{meta.handle}</div>
-            <div style={{ fontSize: 11.5, color: "var(--muted)" }}>
-              Scheduled Tue May 19 · 09:00 UTC · Synthetic preview
-            </div>
-          </div>
-        </div>
-        <span className="pill">v{variant.variantVersion}</span>
-      </div>
-
-      <div style={{ fontSize: 13.5, color: "var(--text)", lineHeight: 1.5 }}>{variant.caption}</div>
-
-      {variant.linkUrl && <div className="preview-link-chip">{variant.linkUrl}</div>}
-
-      {variant.mediaRef && (
-        <div className="preview-media-box">
-          <div>
-            <div style={{ fontWeight: 600, color: "var(--text)" }}>{variant.mediaRef}</div>
-            <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 2 }}>
-              Alt: {variant.altText || "No alt text provided"}
-            </div>
-          </div>
-          <span className="pill">Media asset</span>
-        </div>
-      )}
-    </div>
-  );
+const fields = {
+  caption: "Caption",
+  linkUrl: "Destination link",
+  mediaRef: "Media asset",
+  altText: "Alt text"
 };
 
-export const CampaignReviewTab: React.FC<Props> = ({ campaign, onRefresh }) => {
-  const [reviewerName, setReviewerName] = useState("Maya Lin (Client)");
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [editingVariantId, setEditingVariantId] = useState<string | null>(null);
-  const [draftCaption, setDraftCaption] = useState("");
-  const [draftLink, setDraftLink] = useState("");
-  const [draftMedia, setDraftMedia] = useState("");
-  const [draftAlt, setDraftAlt] = useState("");
-  const [notice, setNotice] = useState<{ kind: "green" | "amber" | "red"; text: string } | null>(
-    null
-  );
-  const [staleSnapshot, setStaleSnapshot] = useState<{
-    variantId: string;
-    version: number;
-    hash: string;
-  } | null>(null);
+type Notice = { tone: "green" | "amber" | "red"; text: string };
+type Draft = Pick<CampaignVariantReview, "variantId" | keyof typeof fields>;
 
-  const changedVariants = campaign.variants.filter(
-    (v) => v.approvalStatus === "NEEDS_REAPPROVAL"
-  );
-  const stillApprovedVariants = campaign.variants.filter(
-    (v) => v.approvalStatus === "APPROVED"
-  );
-  const focusReapprovalMode = changedVariants.length > 0;
-
-  const openEditor = (v: CampaignVariantReview) => {
-    setEditingVariantId(v.variantId);
-    setDraftCaption(v.caption);
-    setDraftLink(v.linkUrl);
-    setDraftMedia(v.mediaRef);
-    setDraftAlt(v.altText);
-  };
-
-  const handleSaveVariant = async (v: CampaignVariantReview, e: React.FormEvent) => {
-    e.preventDefault();
-    setBusyId(v.variantId);
-    setNotice(null);
-    setStaleSnapshot({
-      variantId: v.variantId,
-      version: v.variantVersion,
-      hash: v.payloadHash
-    });
-    try {
-      const updated = await updateCampaignVariant({
-        variantId: v.variantId,
-        caption: draftCaption,
-        linkUrl: draftLink,
-        mediaRef: draftMedia,
-        altText: draftAlt,
-        updatedBy: "Jordan (Teammate)"
-      });
-      setEditingVariantId(null);
-      await onRefresh();
-      setNotice({
-        kind: "amber",
-        text: `${CHANNEL_META[updated.channel].label} updated to v${updated.variantVersion}. Only ${CHANNEL_META[updated.channel].label} needs re-approval; other channels keep their sign-off.`
-      });
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleQuickLinkedInLinkEdit = async (v: CampaignVariantReview) => {
-    setBusyId(v.variantId);
-    setNotice(null);
-    setStaleSnapshot({
-      variantId: v.variantId,
-      version: v.variantVersion,
-      hash: v.payloadHash
-    });
-    try {
-      const nextLink = v.linkUrl.includes("utm_campaign=notes2_q2")
-        ? "https://buffer.example/blog/notes-2-launch?utm_campaign=notes2_updated"
-        : "https://buffer.example/blog/notes-2-launch?utm_campaign=notes2_q2";
-      const updated = await updateCampaignVariant({
-        variantId: v.variantId,
-        linkUrl: nextLink,
-        updatedBy: "Jordan (Teammate)"
-      });
-      await onRefresh();
-      setNotice({
-        kind: "amber",
-        text: `LinkedIn destination link changed -> LinkedIn moved to v${updated.variantVersion} (Needs Re-Approval). Instagram and Threads kept their original approvals.`
-      });
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleApprove = async (
-    v: CampaignVariantReview,
-    overrideVersion?: number,
-    overrideHash?: string
-  ) => {
-    setBusyId(v.variantId);
-    setNotice(null);
-    try {
-      const res: ApproveVariantResult = await approveCampaignVariant({
-        variantId: v.variantId,
-        expectedVersion: overrideVersion ?? v.variantVersion,
-        expectedPayloadHash: overrideHash ?? v.payloadHash,
-        reviewerName
-      });
-      await onRefresh();
-      if (res.ok) {
-        if (staleSnapshot?.variantId === v.variantId && !overrideVersion) {
-          setStaleSnapshot(null);
-        }
-        setNotice({ kind: "green", text: res.message });
-      } else {
-        setNotice({ kind: "red", text: res.message });
-      }
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleApproveAll = async () => {
-    setBusyId("all");
-    setNotice(null);
-    try {
-      let approvedCount = 0;
-      for (const v of campaign.variants) {
-        if (v.approvalStatus !== "APPROVED" && !v.hasBlockers) {
-          const res = await approveCampaignVariant({
-            variantId: v.variantId,
-            expectedVersion: v.variantVersion,
-            expectedPayloadHash: v.payloadHash,
-            reviewerName
-          });
-          if (res.ok) approvedCount += 1;
-        }
-      }
-      await onRefresh();
-      setNotice({
-        kind: "green",
-        text: `Approved ${approvedCount} channel variant(s) bound to their exact reviewed content.`
-      });
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const renderPreflight = (v: CampaignVariantReview) => {
-    const blockers = v.preflightFindings.filter((f) => f.severity === "blocker");
-    const warnings = v.preflightFindings.filter((f) => f.severity === "warning");
-    if (blockers.length === 0 && warnings.length === 0) {
-      return (
-        <div style={{ fontSize: 12.5, color: "var(--green-text)", fontWeight: 500 }}>
-          ✓ Preflight clear — no publish blockers
-        </div>
-      );
-    }
+function Difference({ diff }: { diff: VariantDiffEntry }) {
+  let prefix = 0;
+  while (prefix < diff.before.length && diff.before[prefix] === diff.after[prefix]) prefix++;
+  let suffix = 0;
+  while (
+    suffix < Math.min(diff.before.length, diff.after.length) - prefix &&
+    diff.before.at(-1 - suffix) === diff.after.at(-1 - suffix)
+  )
+    suffix++;
+  function render(text: string) {
+    if (!text) return <em>Empty</em>;
+    const end = text.length - suffix;
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {blockers.map((b) => (
-          <div key={b.code} className="blocker-box">
-            <strong>Publish blocker:</strong> {b.message}
-          </div>
-        ))}
-        {warnings.map((w) => (
-          <div key={w.code} className="advisory-note">
-            <strong>Advisory note:</strong> {w.message}
-          </div>
-        ))}
-      </div>
+      <>
+        {text.slice(0, prefix)}
+        <mark>{text.slice(prefix, end)}</mark>
+        {text.slice(end)}
+      </>
     );
-  };
-
-  const renderEditForm = (v: CampaignVariantReview) => (
-    <form onSubmit={(e) => handleSaveVariant(v, e)}>
-      <div className="field-group">
-        <label className="field-label">Caption</label>
-        <textarea
-          className="input"
-          rows={3}
-          value={draftCaption}
-          onChange={(e) => setDraftCaption(e.target.value)}
-        />
+  }
+  return (
+    <div className="cr-diff">
+      <strong>{fields[diff.field]}</strong>
+      <div>
+        <b>Before</b>
+        <span>{render(diff.before)}</span>
       </div>
-      <div className="field-group">
-        <label className="field-label">Destination Link</label>
-        <input
-          className="input"
-          value={draftLink}
-          onChange={(e) => setDraftLink(e.target.value)}
-        />
+      <div>
+        <b>After</b>
+        <span>{render(diff.after)}</span>
       </div>
-      <div className="field-group">
-        <label className="field-label">Media Asset</label>
-        <input
-          className="input"
-          value={draftMedia}
-          onChange={(e) => setDraftMedia(e.target.value)}
-        />
-      </div>
-      <div className="field-group">
-        <label className="field-label">Alt Text</label>
-        <input
-          className="input"
-          value={draftAlt}
-          onChange={(e) => setDraftAlt(e.target.value)}
-        />
-      </div>
-      <div className="controls-row">
-        <button type="submit" className="btn btn-primary btn-sm" disabled={busyId !== null}>
-          Save Variant
-        </button>
-        <button
-          type="button"
-          className="btn btn-quiet btn-sm"
-          onClick={() => setEditingVariantId(null)}
-        >
-          Cancel
-        </button>
-      </div>
-    </form>
+    </div>
   );
+}
+
+export const CampaignReviewTab: React.FC<Props> = ({ campaign, onRefresh }) => {
+  const [reviewer, setReviewer] = useState("Maya Lin (Client)");
+  const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const ready = campaign.variants.filter((v) => !v.hasBlockers && v.approvalStatus !== "APPROVED");
+  const locked = busy || draft !== null;
+  const canApprove = !locked && !!reviewer.trim();
+  const { approved, total, needsReapproval } = campaign.summary;
+
+  async function execute(task: () => Promise<Notice | null>) {
+    setBusy(true);
+    setNotice(null);
+    try {
+      setNotice(await task());
+    } catch (error) {
+      setNotice({ tone: "red", text: error instanceof Error ? error.message : "Please retry the review." });
+    } finally {
+      try {
+        await onRefresh();
+      } finally {
+        setBusy(false);
+      }
+    }
+  }
+
+  function save(v: CampaignVariantReview, patch: Partial<Draft>) {
+    return execute(async () => {
+      const updated = await updateCampaignVariant({
+        ...patch,
+        variantId: v.variantId,
+        updatedBy: "Jordan (Teammate)"
+      });
+      setDraft(null);
+      if (updated.variantVersion === v.variantVersion) return { tone: "amber", text: "No changes to save." };
+      return updated.approvalStatus === "NEEDS_REAPPROVAL"
+        ? null
+        : {
+            tone: "green",
+            text: CHANNEL_META[v.channel].label + " saved as v" + updated.variantVersion + "."
+          };
+    });
+  }
+
+  function approve(variants: CampaignVariantReview[], previous = false) {
+    return execute(async () => {
+      let count = 0;
+      for (const v of variants) {
+        const res = await approveCampaignVariant({
+          variantId: v.variantId,
+          expectedVersion: previous ? v.approvedVersion! : v.variantVersion,
+          expectedPayloadHash: previous ? v.approvedPayloadHash! : v.payloadHash,
+          reviewerName: reviewer.trim()
+        });
+        if (!res.ok) {
+          const detail =
+            res.errorCode === "STALE_REVIEW_VERSION"
+              ? "Stale approval blocked. " +
+                CHANNEL_META[v.channel].label +
+                " is now on v" +
+                res.variant.variantVersion +
+                ". Review the latest changes."
+              : res.message;
+          return { tone: "red", text: (count ? count + " approved. " : "") + detail };
+        }
+        count++;
+      }
+      return {
+        tone: "green",
+        text:
+          count === 1
+            ? CHANNEL_META[variants[0].channel].label +
+              " v" +
+              variants[0].variantVersion +
+              " approved by " +
+              reviewer.trim() +
+              "."
+            : count +
+              " posts approved by " +
+              reviewer.trim() +
+              ". Each approval is tied to the exact version reviewed."
+      };
+    });
+  }
 
   return (
-    <>
+    <section className="cr">
       <div className="screen-head">
         <div>
-          <h1 className="screen-title">Campaign Review · {campaign.name}</h1>
+          <h1 className="screen-title">Campaign review</h1>
           <p className="screen-sub">
-            Approvals are bound to each channel&apos;s exact reviewed content. Editing one channel
-            reopens only that channel.
+            {campaign.name} · May 19 · {approved} of {total} approved
           </p>
         </div>
-        <div className="controls-row">
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5 }}>
-            <span className="field-label">Client reviewer:</span>
+        <div className="cr-actions">
+          <label>
+            Reviewer{" "}
             <input
-              aria-label="Reviewer name"
               className="input"
-              style={{ width: 155, padding: "5px 10px" }}
-              value={reviewerName}
-              onChange={(e) => setReviewerName(e.target.value)}
+              aria-label="Reviewer name"
+              disabled={busy}
+              value={reviewer}
+              onChange={(e) => setReviewer(e.target.value)}
             />
           </label>
-          {!focusReapprovalMode && campaign.summary.approved < campaign.summary.total && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busyId !== null}
-              onClick={handleApproveAll}
-            >
-              Approve All Ready ({campaign.summary.total - campaign.summary.approved})
+          {ready.length > 1 && needsReapproval === 0 && (
+            <button className="btn btn-primary" disabled={!canApprove} onClick={() => approve(ready)}>
+              Approve {ready.length} ready posts
             </button>
           )}
         </div>
       </div>
 
       {notice && (
-        <div
-          className={`banner ${
-            notice.kind === "green"
-              ? "banner-green"
-              : notice.kind === "amber"
-                ? "banner-amber"
-                : "banner-red"
-          }`}
-          role="status"
-        >
-          <div style={{ fontSize: 13 }}>{notice.text}</div>
+        <div className={"cr-note cr-" + notice.tone} role="status">
+          {notice.text}
         </div>
       )}
 
-      {focusReapprovalMode ? (
-        <>
-          {/* Focused re-approval hero: changed variant + diff + rendered preview FIRST */}
-          {changedVariants.map((v) => {
-            const meta = CHANNEL_META[v.channel];
-            const isEditing = editingVariantId === v.variantId;
-            const canTestStale =
-              staleSnapshot &&
-              staleSnapshot.variantId === v.variantId &&
-              staleSnapshot.hash !== v.payloadHash;
-
-            return (
-              <div key={v.variantId} className="reapproval-hero">
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "flex-start",
-                    justifyContent: "space-between",
-                    gap: 12,
-                    flexWrap: "wrap"
-                  }}
-                >
-                  <div>
-                    <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                      <span className="pill pill-amber">Needs Re-Approval</span>
-                      <span style={{ fontSize: 12.5, color: "var(--muted)" }}>
-                        Only {meta.label} changed since sign-off · {stillApprovedVariants.length} of{" "}
-                        {campaign.summary.total} channels remain approved
-                      </span>
-                    </div>
-                    <h2 className="decision-headline" style={{ marginTop: 6 }}>
-                      Review {meta.label} update (v{v.approvedVersion} → v{v.variantVersion})
-                    </h2>
-                  </div>
-                  <div className="controls-row">
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={busyId !== null || v.hasBlockers}
-                      onClick={() => handleApprove(v)}
-                    >
-                      Approve {meta.label} v{v.variantVersion}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="reapproval-split">
-                  {/* Left: Exact diff, preflight distinction, secondary controls */}
-                  <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                    {v.diffsSinceApproval.length > 0 && (
-                      <div className="diff-box">
-                        <div style={{ fontWeight: 600, color: "var(--amber-text)", marginBottom: 6 }}>
-                          Exact change since client sign-off
-                        </div>
-                        {v.diffsSinceApproval.map((d) => (
-                          <div key={d.field} style={{ marginBottom: 6 }}>
-                            <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 3 }}>
-                              {d.label}
-                            </div>
-                            <div>
-                              <span className="diff-del">{d.before || "(empty)"}</span>
-                            </div>
-                            <div style={{ marginTop: 4 }}>
-                              <span className="diff-add">{d.after || "(empty)"}</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {isEditing && renderEditForm(v)}
-
-                    {renderPreflight(v)}
-
-                    <div className="controls-row">
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={busyId !== null}
-                        onClick={() => openEditor(v)}
-                      >
-                        Edit Copy / Link
-                      </button>
-                      {canTestStale && staleSnapshot && (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={busyId !== null}
-                          onClick={() =>
-                            handleApprove(v, staleSnapshot.version, staleSnapshot.hash)
-                          }
-                        >
-                          Try Stale Approve (v{staleSnapshot.version})
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Right: Rendered synthetic post preview */}
-                  <RenderedSyntheticPost variant={v} />
-                </div>
+      {campaign.variants
+        .filter((v) => v.approvalStatus === "NEEDS_REAPPROVAL")
+        .map((v) => (
+          <div className="cr-review" key={v.variantId}>
+            <div className="cr-row">
+              <div>
+                <h2>
+                  {CHANNEL_META[v.channel].label} needs review · v{v.approvedVersion} → v{v.variantVersion}
+                </h2>
+                <p>
+                  {v.updatedBy} edited this post. {approved} of {total} channels remain approved.
+                </p>
               </div>
-            );
-          })}
-
-          {/* Compact summary of the still-approved channels, full content on demand */}
-          {stillApprovedVariants.length > 0 && (
-            <div className="approved-summary-grid">
-              {stillApprovedVariants.map((v) => {
-                const meta = CHANNEL_META[v.channel];
-                return (
-                  <div key={v.variantId} className="card" style={{ padding: "13px 15px" }}>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 8,
-                        marginBottom: 6
-                      }}
-                    >
-                      <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                        <span className="ch-dot" style={{ background: meta.color }}>
-                          {meta.shortLabel}
-                        </span>
-                        <strong style={{ fontSize: 14 }}>{meta.label}</strong>
-                      </div>
-                      <span className="pill pill-green">Approved v{v.approvedVersion}</span>
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 12.5,
-                        color: "var(--text-secondary)",
-                        marginBottom: 8
-                      }}
-                    >
-                      {v.caption.length > 110 ? `${v.caption.slice(0, 110)}…` : v.caption}
-                    </div>
-                    <details>
-                      <summary>
-                        <span className="summary-left">View approved {meta.label} content</span>
-                        <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
-                          Signed off by {v.approvedBy}
-                        </span>
-                      </summary>
-                      <div className="details-body" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                        <RenderedSyntheticPost variant={v} />
-                        {renderPreflight(v)}
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          style={{ alignSelf: "flex-start" }}
-                          onClick={() => openEditor(v)}
-                        >
-                          Edit {meta.label}
-                        </button>
-                      </div>
-                    </details>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </>
-      ) : (
-        /* Standard 3-channel grid when no single variant needs re-approval */
-        <div className="variant-grid">
-          {campaign.variants.map((v) => {
-            const meta = CHANNEL_META[v.channel];
-            const isEditing = editingVariantId === v.variantId;
-            return (
-              <div key={v.variantId} className="variant-card">
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8
-                  }}
-                >
-                  <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                    <span className="ch-dot" style={{ background: meta.color }}>
-                      {meta.shortLabel}
-                    </span>
-                    <strong style={{ fontSize: 14.5 }}>{meta.label}</strong>
-                  </div>
-                  <span
-                    className={`pill ${v.approvalStatus === "APPROVED" ? "pill-green" : ""}`}
-                  >
-                    {v.approvalStatus === "APPROVED"
-                      ? `Approved v${v.approvedVersion}`
-                      : "Pending review"}
-                  </span>
-                </div>
-
-                {!isEditing ? (
-                  <RenderedSyntheticPost variant={v} />
-                ) : (
-                  renderEditForm(v)
-                )}
-
-                {renderPreflight(v)}
-
-                <div
-                  className="controls-row"
-                  style={{ marginTop: "auto", paddingTop: 8, borderTop: "1px solid var(--border)" }}
-                >
-                  {v.approvalStatus !== "APPROVED" && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={busyId !== null || v.hasBlockers}
-                      onClick={() => handleApprove(v)}
-                    >
-                      Approve v{v.variantVersion}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={busyId !== null}
-                    onClick={() => openEditor(v)}
-                  >
-                    Edit Copy / Link
+              <div className="cr-actions">
+                {v.approvedVersion && v.approvedPayloadHash && (
+                  <button className="btn" disabled={!canApprove} onClick={() => approve([v], true)}>
+                    Try approval from v{v.approvedVersion}
                   </button>
-                  {v.channel === "linkedin" && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={busyId !== null}
-                      onClick={() => handleQuickLinkedInLinkEdit(v)}
-                    >
-                      Simulate Link Edit
-                    </button>
-                  )}
-                </div>
+                )}
+                <button
+                  className="btn btn-primary"
+                  disabled={!canApprove || v.hasBlockers}
+                  onClick={() => approve([v])}
+                >
+                  Approve {CHANNEL_META[v.channel].label} v{v.variantVersion}
+                </button>
               </div>
-            );
-          })}
-        </div>
-      )}
+            </div>
+            {v.diffsSinceApproval.map((d) => (
+              <Difference key={d.field} diff={d} />
+            ))}
+            {!v.diffsSinceApproval.length && (
+              <p>The original content was restored in a new version. Fresh approval is required.</p>
+            )}
+          </div>
+        ))}
 
-      {/* Payload hashes & audit trail behind disclosure */}
-      <details>
+      <div className="cr-grid">
+        {campaign.variants.map((v) => {
+          const meta = CHANNEL_META[v.channel],
+            changed = v.approvalStatus === "NEEDS_REAPPROVAL",
+            signed = v.approvalStatus === "APPROVED";
+          const nextLink = v.linkUrl.includes("utm_campaign=notes2_q2") ? "notes2_updated" : "notes2_q2";
+          const editing = draft?.variantId === v.variantId;
+          return (
+            <article className="cr-post" data-changed={changed} key={v.variantId} aria-label={meta.label}>
+              <div className="cr-row">
+                <div className="cr-channel">
+                  <span style={{ background: meta.color }}>{meta.shortLabel}</span>
+                  <div>
+                    <strong>{meta.label}</strong>
+                    <small>{meta.handle}</small>
+                  </div>
+                </div>
+                <span className={"pill " + (signed ? "pill-green" : changed ? "pill-amber" : "")}>
+                  {signed ? "✓ Approved" : changed ? "Edited" : "For review"} v{v.variantVersion}
+                </span>
+              </div>
+              {editing && draft ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void save(v, draft);
+                  }}
+                >
+                  {(Object.keys(fields) as Array<keyof typeof fields>).map((key) => (
+                    <label key={key}>
+                      {fields[key]}
+                      {key === "caption" ? (
+                        <textarea
+                          className="input"
+                          rows={3}
+                          value={draft[key]}
+                          onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+                        />
+                      ) : (
+                        <input
+                          className="input"
+                          value={draft[key]}
+                          onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+                        />
+                      )}
+                    </label>
+                  ))}
+                  <div className="cr-actions">
+                    <button className="btn btn-primary" disabled={busy}>
+                      Save changes
+                    </button>
+                    <button type="button" className="btn" disabled={busy} onClick={() => setDraft(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <p className="cr-copy">{v.caption}</p>
+                  {v.linkUrl && <span className="cr-link">{v.linkUrl}</span>}
+                  {v.mediaRef && (
+                    <span className="cr-asset" title={v.altText}>
+                      ▧　{v.mediaRef}
+                    </span>
+                  )}
+                  <div className="cr-checks">
+                    {v.preflightFindings.length === 0 && <small>✓ Channel checks passed</small>}
+                    {v.preflightFindings.map((f) =>
+                      f.severity === "blocker" ? (
+                        <p key={f.code} className="cr-red">
+                          {f.message}
+                        </p>
+                      ) : (
+                        <details key={f.code}>
+                          <summary>Advisory · {fields[f.field]}</summary>
+                          <p>{f.message}</p>
+                        </details>
+                      )
+                    )}
+                  </div>
+                  <div className="cr-actions">
+                    <button
+                      className="btn btn-sm"
+                      disabled={locked}
+                      onClick={() => {
+                        setNotice(null);
+                        setDraft({
+                          variantId: v.variantId,
+                          caption: v.caption,
+                          linkUrl: v.linkUrl,
+                          mediaRef: v.mediaRef,
+                          altText: v.altText
+                        });
+                      }}
+                    >
+                      Edit {meta.label}
+                    </button>
+                    {!signed && !changed && (
+                      <button
+                        className="btn btn-sm"
+                        disabled={!canApprove || v.hasBlockers}
+                        onClick={() => approve([v])}
+                      >
+                        Approve v{v.variantVersion}
+                      </button>
+                    )}
+                    {v.channel === "linkedin" && (
+                      <button
+                        className={"btn btn-sm " + (signed ? "btn-primary" : "")}
+                        disabled={locked}
+                        onClick={() =>
+                          save(v, {
+                            linkUrl: "https://buffer.example/blog/notes-2-launch?utm_campaign=" + nextLink
+                          })
+                        }
+                      >
+                        Change LinkedIn link
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </article>
+          );
+        })}
+      </div>
+      <details className="cr-log">
         <summary>
-          <span className="summary-left">Version hashes &amp; approval audit trail</span>
-          <span className="mono" style={{ color: "var(--muted)" }}>
-            {campaign.summary.approved}/{campaign.summary.total} approved · Launch Tue May 19
-          </span>
+          <span className="summary-left">Approval history &amp; version hashes</span>
+          <small>
+            {approved}/{total} approved
+          </small>
         </summary>
-        <div className="details-body">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Channel</th>
-                <th>Current Version &amp; Hash</th>
-                <th>Approved Version &amp; Hash</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {campaign.variants.map((v) => (
-                <tr key={v.variantId}>
-                  <td>
-                    <strong>{CHANNEL_META[v.channel].label}</strong>
-                  </td>
-                  <td className="mono">
-                    v{v.variantVersion} · {v.payloadHash}
-                  </td>
-                  <td className="mono">
-                    {v.approvedVersion && v.approvedPayloadHash
-                      ? `v${v.approvedVersion} · ${v.approvedPayloadHash} (${v.approvedBy})`
-                      : "Not yet approved"}
-                  </td>
-                  <td>{v.approvalStatus}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        {campaign.variants.map((v) => (
+          <div key={v.variantId}>
+            <strong>{CHANNEL_META[v.channel].label}</strong>
+            <p>
+              Current v{v.variantVersion} · <code>{v.payloadHash}</code>
+            </p>
+            {v.approvedVersion && (
+              <p>
+                Approved v{v.approvedVersion} by {v.approvedBy} · <code>{v.approvedPayloadHash}</code>
+              </p>
+            )}
+            {v.mediaRef && <p>Alt text · {v.altText || "Missing"}</p>}
+          </div>
+        ))}
       </details>
-    </>
+    </section>
   );
 };

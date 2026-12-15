@@ -1,3 +1,4 @@
+import "./queue.css";
 import React, { useMemo, useState } from "react";
 import {
   CHANNEL_META,
@@ -59,13 +60,22 @@ export const QueuePlannerTab: React.FC<Props> = ({
   onSelectPreview,
   onRefreshState
 }) => {
-  const [blockedDates, setBlockedDates] = useState<string[]>(["2026-05-20"]);
+  const [blockedDates, setBlockedDates] = useState<string[]>(activePreview?.blockedDates ?? []);
   const [capOverrides, setCapOverrides] = useState<Record<ChannelId, number>>({
     linkedin: 2,
     instagram: 2,
-    threads: 2
+    threads: 2,
+    ...activePreview?.dailyCapOverrides
   });
   const [confirmed, setConfirmed] = useState(false);
+  const [error, setError] = useState("");
+  const clearPreview = () => {
+    onSelectPreview(null);
+    setConfirmed(false);
+    setApplyFeedback(null);
+    setUndoFeedback(null);
+    setError("");
+  };
   const [busy, setBusy] = useState(false);
   const [applyFeedback, setApplyFeedback] = useState<ApplyPreviewResult | null>(null);
   const [undoFeedback, setUndoFeedback] = useState<UndoBatchResult | null>(null);
@@ -94,6 +104,7 @@ export const QueuePlannerTab: React.FC<Props> = ({
   const latestUndoableBatch = queueState.appliedBatches.find((b) => !b.undoneAt) ?? null;
 
   const toggleBlockedDate = (date: string) => {
+    clearPreview();
     setBlockedDates((prev) =>
       prev.includes(date) ? prev.filter((d) => d !== date) : [...prev, date].sort()
     );
@@ -104,9 +115,8 @@ export const QueuePlannerTab: React.FC<Props> = ({
     caps: Partial<Record<ChannelId, number>> = capOverrides
   ) => {
     setBusy(true);
-    setApplyFeedback(null);
-    setUndoFeedback(null);
-    setConfirmed(false);
+    setError("");
+    clearPreview();
     try {
       const preview = await createQueuePreview({
         blockedDates: dates,
@@ -115,6 +125,8 @@ export const QueuePlannerTab: React.FC<Props> = ({
       });
       onSelectPreview(preview);
       await onRefreshState();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update the queue.");
     } finally {
       setBusy(false);
     }
@@ -139,6 +151,7 @@ export const QueuePlannerTab: React.FC<Props> = ({
   const handleApply = async () => {
     if (!activePreview || !confirmed) return;
     setBusy(true);
+    setError("");
     setUndoFeedback(null);
     try {
       const grantRes = await grantReviewerApproval({
@@ -174,6 +187,8 @@ export const QueuePlannerTab: React.FC<Props> = ({
       } else if (result.errorCode === "STALE_PREVIEW") {
         onSelectPreview({ ...activePreview, status: "STALE" });
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update the queue.");
     } finally {
       setBusy(false);
     }
@@ -182,11 +197,19 @@ export const QueuePlannerTab: React.FC<Props> = ({
   const handleUndo = async () => {
     if (!latestUndoableBatch) return;
     setBusy(true);
+    setError("");
     setApplyFeedback(null);
     try {
       const res = await undoAppliedBatch(latestUndoableBatch.batchId);
+      if (res.ok) {
+        onSelectPreview(null);
+        setBlockedDates([]);
+      }
+      setConfirmed(false);
       setUndoFeedback(res);
       await onRefreshState();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update the queue.");
     } finally {
       setBusy(false);
     }
@@ -194,6 +217,7 @@ export const QueuePlannerTab: React.FC<Props> = ({
 
   const openEditModal = (post: QueuePost) => {
     setEditingPost(post);
+    window.scrollTo(0, 0);
     setEditTitle(post.title);
     setEditDate(post.scheduledDate);
     setEditTime(post.scheduledTime);
@@ -204,6 +228,7 @@ export const QueuePlannerTab: React.FC<Props> = ({
     e.preventDefault();
     if (!editingPost) return;
     setBusy(true);
+    setError("");
     try {
       await updateQueuePost({
         postId: editingPost.postId,
@@ -213,119 +238,117 @@ export const QueuePlannerTab: React.FC<Props> = ({
         pinned: editPinned,
         updatedBy: editActor
       });
+      setConfirmed(false);
       setEditingPost(null);
       await onRefreshState();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update the queue.");
     } finally {
       setBusy(false);
     }
   };
 
-  const decisionHeadline = activePreview
-    ? activePreview.moves.some((m) => m.action === "ADD_TRIAL")
-      ? `${activePreview.moves.length} ${activePreview.moves.length === 1 ? "trial post proposed" : "trial posts proposed"}, ${activePreview.preservedPins.length} stay pinned`
-      : `${activePreview.moves.length} ${activePreview.moves.length === 1 ? "post moves" : "posts move"}, ${activePreview.preservedPins.length} stay pinned`
-    : "";
-
-  const isPreviewPending = activePreview && activePreview.status === "PENDING";
-
+  const stale =
+    !!activePreview &&
+    (activePreview.status === "STALE" ||
+      (activePreview.status === "PENDING" && activePreview.baseQueueRevision !== queueState.queueRevision));
+  const pending = activePreview?.status === "PENDING" && !stale;
+  const trial = activePreview?.source === "experiment";
+  const pins = queueState.posts.filter((post) => post.pinned);
+  const nextEdit = queueState.posts.find((post) => movingPostIds.has(post.postId)) ?? queueState.posts[0];
+  const count = activePreview?.moves.length ?? 0;
+  const constraints = activePreview?.unresolved ?? [];
+  const applied = activePreview?.status === "APPLIED";
+  const past = applied || activePreview?.status === "UNDONE";
+  const subtitle = stale
+    ? "The queue changed since this preview. Review the new schedule before applying."
+    : constraints.length
+      ? "Unresolved posts stay where they are. Only listed changes will apply."
+      : trial
+        ? "New posts use matching formats in morning and afternoon slots."
+        : "Posts keep their channel, tag rules and daily limits.";
+  const summary = trial ? count + " trial posts" : count + (count === 1 ? " post" : " posts");
   return (
-    <>
+    <section className="qp">
       <div className="screen-head">
         <div>
-          <h1 className="screen-title">Queue Planner</h1>
-          <p className="screen-sub">
-            Notes 2.0 launch week · Replan LinkedIn, Instagram, and Threads with tag rules, daily
-            caps, and pinned anchors.
-          </p>
+          <h1 className="screen-title">Queue planner</h1>
+          <p className="screen-sub">Notes 2.0 launch week · May 18–22, 2026 · UTC</p>
         </div>
         <div className="controls-row">
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy}
-            onClick={runPresetCleanBlock}
-          >
-            Block Wed May 20
+          {latestUndoableBatch && (
+            <button className="btn" disabled={busy} onClick={handleUndo}>
+              Undo last plan
+            </button>
+          )}
+          <button className="btn" disabled={busy} onClick={runPresetUnresolvable}>
+            Test tight limits
           </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy}
-            onClick={runPresetUnresolvable}
-          >
-            Test Unresolvable Rules
-          </button>
-          <button
-            type="button"
-            className={isPreviewPending ? "btn btn-sm" : "btn btn-primary"}
-            disabled={busy}
-            onClick={() => runPreview()}
-          >
-            Preview Replan
+          <button className="btn btn-primary" disabled={busy} onClick={runPresetCleanBlock}>
+            Block Wednesday
           </button>
         </div>
       </div>
-
-      <div className="card-subtle" style={{ padding: "10px 14px" }}>
-        <div className="controls-row" style={{ justifyContent: "space-between" }}>
-          <div className="controls-row">
-            <span className="field-label">Blocked days:</span>
-            {WEEK_DAYS.map((d) => {
-              const isBlocked = blockedDates.includes(d.date);
-              return (
-                <button
-                  key={d.date}
-                  type="button"
-                  className={`day-toggle ${isBlocked ? "blocked" : ""}`}
-                  onClick={() => toggleBlockedDate(d.date)}
-                >
-                  {isBlocked ? "✕ " : ""}
-                  {d.label} {d.shortDate}
-                </button>
-              );
-            })}
-          </div>
-          <div className="controls-row">
-            <span className="field-label">Daily caps:</span>
-            {CHANNELS.map((ch) => (
-              <label
-                key={ch}
-                style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}
+      <details className="qp-options">
+        <summary>
+          <span className="summary-left">Schedule settings</span>
+          <span>
+            {blockedDates.length
+              ? blockedDates.map(shortDay).join(", ") + " blocked for unpinned posts"
+              : "No blocked days"}
+          </span>
+        </summary>
+        <div className="details-body controls-row">
+          {WEEK_DAYS.map((day) => (
+            <button
+              key={day.date}
+              disabled={busy}
+              className="btn btn-sm"
+              aria-pressed={blockedDates.includes(day.date)}
+              onClick={() => toggleBlockedDate(day.date)}
+            >
+              {blockedDates.includes(day.date) ? "× " : ""}
+              {shortDay(day.date)}
+            </button>
+          ))}
+          <span>Daily caps</span>
+          {CHANNELS.map((channel) => (
+            <label key={channel}>
+              {CHANNEL_META[channel].shortLabel}
+              <select
+                disabled={busy}
+                aria-label={CHANNEL_META[channel].label + " daily cap"}
+                value={capOverrides[channel]}
+                onChange={(e) => {
+                  clearPreview();
+                  setCapOverrides((prev) => ({ ...prev, [channel]: Number(e.target.value) }));
+                }}
               >
-                <span>{CHANNEL_META[ch].shortLabel}</span>
-                <select
-                  aria-label={`${CHANNEL_META[ch].label} daily cap`}
-                  className="input"
-                  style={{ width: 56, padding: "3px 6px", fontSize: 12 }}
-                  value={capOverrides[ch]}
-                  onChange={(e) =>
-                    setCapOverrides((prev) => ({ ...prev, [ch]: Number(e.target.value) }))
-                  }
-                >
-                  {[1, 2, 3, 4].map((n) => (
-                    <option key={n} value={n}>
-                      {n}/d
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-          </div>
+                {[1, 2, 3, 4].map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+          ))}
+          <button className="btn btn-primary" disabled={busy} onClick={() => runPreview()}>
+            Preview settings
+          </button>
         </div>
-      </div>
-
+      </details>
+      {error && (
+        <div role="alert" className="banner banner-red">
+          {error}
+        </div>
+      )}
       {applyFeedback && (
-        <div
-          className={`banner ${applyFeedback.ok ? "banner-green" : "banner-red"}`}
-          role="status"
-        >
+        <div className={`banner ${applyFeedback.ok ? "banner-green" : "banner-red"}`} role="status">
           <div>
             <strong>
-              {applyFeedback.ok
-                ? "Schedule updated atomically"
-                : `Apply rejected (${applyFeedback.errorCode})`}
+              {applyFeedback.ok ? "Schedule updated" : `Apply rejected (${applyFeedback.errorCode})`}
             </strong>
-            <div style={{ marginTop: 2, fontSize: 13 }}>{applyFeedback.message}</div>
+            <div style={{ marginTop: 2, fontSize: 13 }}>
+              {applyFeedback.ok ? "Your approved changes are now in the queue." : applyFeedback.message}
+            </div>
             {applyFeedback.conflicts.length > 0 && (
               <ul style={{ margin: "6px 0 0 18px", padding: 0, fontSize: 12.5 }}>
                 {applyFeedback.conflicts.map((c) => (
@@ -336,31 +359,22 @@ export const QueuePlannerTab: React.FC<Props> = ({
               </ul>
             )}
           </div>
-          {!applyFeedback.ok && applyFeedback.errorCode === "STALE_PREVIEW" && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy}
-              onClick={() => runPreview(activePreview?.blockedDates ?? blockedDates, capOverrides)}
-            >
-              Refresh Plan
-            </button>
-          )}
         </div>
       )}
 
       {undoFeedback && (
-        <div
-          className={`banner ${undoFeedback.partial ? "banner-amber" : "banner-green"}`}
-          role="status"
-        >
+        <div className={`banner ${undoFeedback.partial ? "banner-amber" : "banner-green"}`} role="status">
           <div>
-            <strong>
-              {undoFeedback.partial
-                ? "Partial Undo — conflicting slots preserved"
-                : "Undo complete"}
-            </strong>
-            <div style={{ marginTop: 2, fontSize: 13 }}>{undoFeedback.message}</div>
+            <strong>{undoFeedback.partial ? "Some changes kept to avoid conflicts" : "Undo complete"}</strong>
+            <div style={{ marginTop: 2, fontSize: 13 }}>
+              {undoFeedback.ok
+                ? "Restored " +
+                  undoFeedback.restoredPostIds.length +
+                  " of " +
+                  (undoFeedback.restoredPostIds.length + undoFeedback.conflicts.length) +
+                  " changes."
+                : undoFeedback.message}
+            </div>
             {undoFeedback.conflicts.length > 0 && (
               <ul style={{ margin: "6px 0 0 18px", padding: 0, fontSize: 12.5 }}>
                 {undoFeedback.conflicts.map((c) => (
@@ -374,46 +388,19 @@ export const QueuePlannerTab: React.FC<Props> = ({
         </div>
       )}
 
-      {latestUndoableBatch && (
-        <div className="banner">
-          <div style={{ fontSize: 13 }}>
-            <strong>Last apply saved</strong> ({latestUndoableBatch.movesCount} changes at queue rev
-            #{latestUndoableBatch.appliedQueueRevision}). Undo restores only safe, unoccupied slots.
-          </div>
-          <button type="button" className="btn btn-sm" disabled={busy} onClick={handleUndo}>
-            Undo Last Apply
-          </button>
-        </div>
-      )}
-
       {editingPost && (
         <div className="card" style={{ borderColor: "var(--text)" }}>
           <form onSubmit={savePostEdit}>
             <div className="card-header">
               <div>
-                <h2 className="card-title">
-                  Edit {CHANNEL_META[editingPost.channel].label} post
-                </h2>
-                <p className="card-sub">
-                  Saving increments the queue revision in SQLite and invalidates any stale preview.
-                </p>
+                <h2 className="card-title">Edit {CHANNEL_META[editingPost.channel].label} post</h2>
+                <p className="card-sub">Existing previews will need a fresh review.</p>
               </div>
-              <button
-                type="button"
-                className="btn btn-quiet btn-sm"
-                onClick={() => setEditingPost(null)}
-              >
+              <button type="button" className="btn btn-quiet btn-sm" onClick={() => setEditingPost(null)}>
                 Cancel
               </button>
             </div>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "2fr 1fr 1fr 1fr auto",
-                gap: 10,
-                alignItems: "end"
-              }}
-            >
+            <div className="qp-edit">
               <div className="field-group" style={{ marginBottom: 0 }}>
                 <label className="field-label" htmlFor="edit-post-title">
                   Title
@@ -447,6 +434,8 @@ export const QueuePlannerTab: React.FC<Props> = ({
                   Time (UTC)
                 </label>
                 <input
+                  type="time"
+                  required
                   id="edit-post-time"
                   className="input"
                   value={editTime}
@@ -474,7 +463,7 @@ export const QueuePlannerTab: React.FC<Props> = ({
                   Pinned
                 </label>
                 <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
-                  Save Edit
+                  Save edit
                 </button>
               </div>
             </div>
@@ -482,266 +471,182 @@ export const QueuePlannerTab: React.FC<Props> = ({
         </div>
       )}
 
-      <div className={activePreview ? "planner-split" : ""}>
-        {/* Left: Week Schedule Calendar */}
-        <div className="card">
-          <div className="card-header" style={{ marginBottom: 10 }}>
+      {activePreview && (
+        <div key={activePreview.previewId} className="card qp-preview">
+          <div className="qp-head">
             <div>
-              <h2 className="card-title">Week of May 18 – 22, 2026</h2>
-              <p className="card-sub">
-                Pinned launch posts have a dark left border · Click Edit on any post to test
-                cross-tab edits or occupied-slot Undo.
+              <h2 aria-live="polite">
+                {past
+                  ? applied
+                    ? "Plan applied"
+                    : "Plan undone"
+                  : stale
+                    ? "Outdated preview"
+                    : (trial ? summary + " proposed" : summary + (count === 1 ? " moves" : " move")) +
+                      " · " +
+                      activePreview.preservedPins.length +
+                      " stay pinned"}
+              </h2>
+              <p className="screen-sub">
+                {past ? "Original plan shown below. The calendar reflects the current queue." : subtitle}
               </p>
             </div>
+            {stale ? (
+              trial ? (
+                <span className="pill pill-red">Replan in Experiments</span>
+              ) : (
+                <button disabled={busy} className="btn btn-primary" onClick={() => runPreview()}>
+                  Refresh plan
+                </button>
+              )
+            ) : (
+              <span className={"pill " + (constraints.length ? "pill-amber" : "pill-green")}>
+                {past ? "History" : constraints.length ? constraints.length + " unresolved" : "Preview only"}
+              </span>
+            )}
           </div>
-
-          <div className="week-grid">
-            {WEEK_DAYS.map((day) => {
-              const items = postsByDay.get(day.date) ?? [];
-              const isBlocked = blockedDates.includes(day.date);
-              return (
-                <div key={day.date} className={`day-col ${isBlocked ? "blocked-col" : ""}`}>
-                  <div className="day-col-head">
-                    <span>
-                      {day.label} {day.shortDate.replace("May ", "")}
-                    </span>
-                    {isBlocked ? (
-                      <span className="pill pill-red" style={{ padding: "1px 6px", fontSize: 10.5 }}>
-                        Blocked
-                      </span>
-                    ) : (
-                      <span style={{ color: "var(--muted)", fontWeight: 500 }}>{items.length}</span>
-                    )}
-                  </div>
-                  {items.length === 0 ? (
-                    <div style={{ fontSize: 11.5, color: "var(--muted)", padding: "6px 2px" }}>
-                      No posts
-                    </div>
-                  ) : (
-                    items.map((post) => {
-                      const meta = CHANNEL_META[post.channel];
-                      const isMoving = movingPostIds.has(post.postId);
-                      return (
-                        <div
-                          key={post.postId}
-                          className={`post-tile ${post.pinned ? "pinned-tile" : ""} ${
-                            isMoving ? "moving-tile" : ""
-                          }`}
-                        >
-                          <div className="post-tile-top">
-                            <div style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                              <span className="ch-dot" style={{ background: meta.color }}>
-                                {meta.shortLabel}
-                              </span>
-                              <span style={{ fontSize: 11.5, fontWeight: 600 }}>
-                                {post.scheduledTime}
-                              </span>
-                            </div>
-                            {post.pinned && (
-                              <span
-                                style={{
-                                  fontSize: 10.5,
-                                  fontWeight: 600,
-                                  color: "var(--text-secondary)"
-                                }}
-                              >
-                                Pinned
-                              </span>
-                            )}
-                          </div>
-                          <div className="post-tile-title">{post.title}</div>
-                          <div className="post-tile-meta">
-                            <span>{post.tag}</span>
-                            <button
-                              type="button"
-                              className="btn btn-quiet btn-sm"
-                              style={{ padding: "1px 6px", fontSize: 11 }}
-                              onClick={() => openEditModal(post)}
-                            >
-                              Edit
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
+          <div className="qp-split">
+            <div className="qp-changes">
+              {constraints.map((item) => (
+                <div key={item.postId} className="qp-conflict">
+                  <b>{item.title} · No available slot</b>
+                  <p>{item.reason}</p>
                 </div>
-              );
-            })}
+              ))}
+              {activePreview.moves.map((m) => (
+                <div key={m.postId} className="qp-diff" title={m.reason}>
+                  <div className="qp-line">
+                    <span className="qp-icon" style={{ background: CHANNEL_META[m.channel].color }}>
+                      {CHANNEL_META[m.channel].shortLabel}
+                    </span>
+                    <div>
+                      <b>{m.title}</b>
+                      <small>{conciseMoveReason(m)}</small>
+                    </div>
+                  </div>
+                  <div className="qp-when">
+                    <span>
+                      {shortDay(m.fromDate)} {m.fromTime}
+                    </span>
+                    <span>→</span>
+                    <b>
+                      {shortDay(m.toDate)} {m.toTime}
+                    </b>
+                  </div>
+                </div>
+              ))}
+              {!count && !constraints.length && <p>Your queue already fits these rules.</p>}
+            </div>
+            <div className="qp-pins">
+              <h3>Protected launch posts</h3>
+              {activePreview.preservedPins.map((pin) => (
+                <div className="qp-line" key={pin.postId}>
+                  <span className="qp-icon" style={{ background: CHANNEL_META[pin.channel].color }}>
+                    {CHANNEL_META[pin.channel].shortLabel}
+                  </span>
+                  <div>
+                    <b>{pin.title}</b>
+                    <small>
+                      {shortDay(pin.scheduledDate)} · {pin.scheduledTime}
+                    </small>
+                  </div>
+                </div>
+              ))}
+              {!activePreview.preservedPins.length && <p>No pins for this week.</p>}
+            </div>
+          </div>
+          <div className="qp-actions">
+            <div className="controls-row">
+              <button className="btn btn-sm" disabled={busy} onClick={clearPreview}>
+                Close preview
+              </button>
+              {nextEdit && (
+                <button className="btn btn-sm" disabled={busy} onClick={() => openEditModal(nextEdit)}>
+                  Edit a post
+                </button>
+              )}
+            </div>
+            {pending &&
+              count > 0 &&
+              (reviewerAuth.authenticated ? (
+                <div className="controls-row">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={confirmed}
+                      disabled={busy}
+                      onChange={(e) => setConfirmed(e.target.checked)}
+                    />{" "}
+                    I reviewed the changes
+                  </label>
+                  <button className="btn btn-primary" disabled={!confirmed || busy} onClick={handleApply}>
+                    Apply plan
+                  </button>
+                </div>
+              ) : (
+                <button className="btn btn-primary" disabled={busy} onClick={onRequestSignIn}>
+                  Sign in to apply
+                </button>
+              ))}
           </div>
         </div>
-
-        {/* Right: Replan Decision Panel */}
-        {activePreview && (
-          <div className="card">
-            <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
-              <div>
-                <h2 className="decision-headline">{decisionHeadline}</h2>
-                <div style={{ fontSize: 12.5, color: "var(--muted)" }}>
-                  {activePreview.unresolved.length > 0
-                    ? `${activePreview.unresolved.length} post(s) could not fit without breaking rules.`
-                    : "All proposed moves respect tag rules and daily caps."}
-                </div>
-              </div>
-              <span
-                className={`pill ${
-                  activePreview.status === "APPLIED"
-                    ? "pill-green"
-                    : activePreview.status === "STALE"
-                      ? "pill-red"
-                      : "pill-amber"
-                }`}
-              >
-                {activePreview.status === "PENDING"
-                  ? "Ready to review"
-                  : activePreview.status === "APPLIED"
-                    ? "Applied"
-                    : activePreview.status === "STALE"
-                      ? "Stale"
-                      : "Undone"}
-              </span>
-            </div>
-
-            {activePreview.moves.length > 0 && (
-              <div className="move-list">
-                {activePreview.moves.map((m) => (
-                  <div key={m.postId} className="move-row">
-                    <div className="move-row-top">
-                      <strong style={{ color: "var(--text)" }}>{m.title}</strong>
-                      <span style={{ fontSize: 11.5, color: "var(--muted)", flexShrink: 0 }}>
-                        {CHANNEL_META[m.channel].label}
+      )}
+      <div className="qp-week card">
+        <div className="qp-head">
+          <h2>Current schedule</h2>
+          <span className="screen-sub">
+            {queueState.posts.length} posts · {pins.length} pinned
+          </span>
+        </div>
+        <div className="qp-calendar">
+          {WEEK_DAYS.map((day) => {
+            const items = [...(postsByDay.get(day.date) ?? [])].sort((a, b) =>
+              a.scheduledTime.localeCompare(b.scheduledTime)
+            );
+            const flagged = blockedDates.includes(day.date) && !past;
+            return (
+              <div key={day.date} className="qp-day" data-flag={flagged}>
+                <h3>
+                  {shortDay(day.date)} <span>{flagged ? "Blocked" : items.length}</span>
+                </h3>
+                {items.length === 0 && <p>No posts</p>}
+                {items.map((post) => (
+                  <button
+                    key={post.postId}
+                    className="qp-post"
+                    disabled={busy}
+                    data-move={pending && movingPostIds.has(post.postId)}
+                    title={post.tag + " · Edit post"}
+                    onClick={() => openEditModal(post)}
+                  >
+                    <span className="qp-line">
+                      <span className="qp-icon" style={{ background: CHANNEL_META[post.channel].color }}>
+                        {CHANNEL_META[post.channel].shortLabel}
                       </span>
-                    </div>
-                    <div style={{ fontSize: 12.5, fontWeight: 500 }}>
-                      {m.action === "ADD_TRIAL" ? (
-                        <>
-                          New trial → <strong>{shortDay(m.toDate)} {m.toTime}</strong>
-                        </>
-                      ) : (
-                        <>
-                          {shortDay(m.fromDate)} {m.fromTime} →{" "}
-                          <strong>
-                            {shortDay(m.toDate)} {m.toTime}
-                          </strong>
-                        </>
-                      )}
-                    </div>
-                    <div className="move-reason">{conciseMoveReason(m)}</div>
-                  </div>
+                      <span>{post.scheduledTime}</span>
+                      {post.pinned && <span className="qp-pin">Pinned</span>}
+                    </span>
+                    <b>{post.title}</b>
+                  </button>
                 ))}
               </div>
-            )}
-
-            {activePreview.unresolved.length > 0 && (
-              <div className="banner banner-red" style={{ marginBottom: 12, padding: "10px 12px" }}>
-                <div>
-                  <strong style={{ fontSize: 13 }}>
-                    Unresolved ({activePreview.unresolved.length}) — left unchanged
-                  </strong>
-                  <ul style={{ margin: "5px 0 0 16px", padding: 0, fontSize: 12 }}>
-                    {activePreview.unresolved.map((u) => (
-                      <li key={u.postId} style={{ marginBottom: 3 }}>
-                        <strong>{u.title}</strong> ({CHANNEL_META[u.channel].shortLabel}): {u.reason}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            )}
-
-            <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 12 }}>
-              <strong>Pinned fixed ({activePreview.preservedPins.length}):</strong>{" "}
-              {activePreview.preservedPins
-                .map((p) => `${CHANNEL_META[p.channel].label} ${shortDay(p.scheduledDate)}`)
-                .join(" · ")}
-            </div>
-
-            {activePreview.status === "PENDING" && activePreview.moves.length > 0 && (
-              <div
-                style={{
-                  borderTop: "1px solid var(--border)",
-                  paddingTop: 12,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 10
-                }}
-              >
-                {reviewerAuth.authenticated ? (
-                  <>
-                    <label
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        fontSize: 13,
-                        fontWeight: 500,
-                        cursor: "pointer"
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={confirmed}
-                        onChange={(e) => setConfirmed(e.target.checked)}
-                      />
-                      Confirm these {activePreview.moves.length} schedule change(s)
-                    </label>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={!confirmed || busy}
-                      onClick={handleApply}
-                    >
-                      Confirm &amp; Apply Plan
-                    </button>
-                  </>
-                ) : (
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 10,
-                      flexWrap: "wrap"
-                    }}
-                  >
-                    <span style={{ fontSize: 12.5, color: "var(--amber-text)", fontWeight: 500 }}>
-                      {reviewerAuth.signInConfigured
-                        ? "Preview-only mode — sign in as reviewer to apply."
-                        : "Preview-only mode (passcode unset on server)."}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={onRequestSignIn}
-                    >
-                      Reviewer Sign-In
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+            );
+          })}
+        </div>
       </div>
-
       <details>
         <summary>
-          <span className="summary-left">
-            Preview diagnostics, tag rules &amp; MCP handoff
-          </span>
+          <span className="summary-left">Tag rules, preview details &amp; MCP</span>
           <span className="mono" style={{ color: "var(--muted)" }}>
-            Queue rev #{queueState.queueRevision}
-            {activePreview
-              ? ` · ${activePreview.previewId} · hash ${activePreview.previewHash}`
-              : ""}
+            Queue v{queueState.queueRevision}
+            {activePreview ? ` · ${activePreview.previewId}` : ""}
           </span>
         </summary>
         <div className="details-body">
           {activePreview && (
             <div style={{ marginBottom: 12, fontSize: 12.5, color: "var(--text-secondary)" }}>
-              <strong>Active preview:</strong>{" "}
-              <code className="mono">{activePreview.previewId}</code> · Source:{" "}
-              <code className="mono">{activePreview.source}</code> · Base rev:{" "}
+              <strong>Active preview:</strong> <code className="mono">{activePreview.previewId}</code> ·
+              Source: <code className="mono">{activePreview.source}</code> · Base rev:{" "}
               <code className="mono">#{activePreview.baseQueueRevision}</code> · Hash:{" "}
               <code className="mono">{activePreview.previewHash}</code>
             </div>
@@ -772,11 +677,11 @@ export const QueuePlannerTab: React.FC<Props> = ({
             <strong>Local MCP handoff:</strong> The stdio MCP server exposes only{" "}
             <code className="mono">list_queue_state</code> and{" "}
             <code className="mono">preview_queue_replan</code>, returning{" "}
-            <code className="mono">/?previewId=...</code> for human review. MCP has no Apply tool
-            and no access to reviewer credentials or HMAC approval grants.
+            <code className="mono">/?previewId=...</code> for human review. MCP has no Apply tool and no
+            access to reviewer credentials or HMAC approval grants.
           </p>
         </div>
       </details>
-    </>
+    </section>
   );
 };

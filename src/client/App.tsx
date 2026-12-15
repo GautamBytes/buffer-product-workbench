@@ -1,9 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import type {
-  CampaignPackage,
-  ContentExperimentEvaluation,
-  QueuePreview
-} from "../shared/types.js";
+import type { CampaignPackage, ContentExperimentEvaluation, QueuePreview } from "../shared/types.js";
 import {
   fetchCampaignPackage,
   fetchExperiments,
@@ -23,6 +19,7 @@ import { QueuePlannerTab } from "./components/QueuePlannerTab.js";
 type TabKey = "planner" | "campaign" | "experiments";
 
 export const App: React.FC = () => {
+  const [generation, setGeneration] = useState(0);
   const [tab, setTab] = useState<TabKey>("planner");
   const [queueState, setQueueState] = useState<QueueStatePayload | null>(null);
   const [activePreview, setActivePreview] = useState<QueuePreview | null>(null);
@@ -78,8 +75,16 @@ export const App: React.FC = () => {
     setResetting(true);
     try {
       await resetDemoData();
+      setGeneration((n) => n + 1);
+      setTab("planner");
+      setShowSignIn(false);
+      setSignInPasscode("");
+      history.replaceState(null, "", location.pathname);
+      window.scrollTo(0, 0);
       setActivePreview(null);
       await loadAll();
+    } catch {
+      setError("Could not reset the local demo.");
     } finally {
       setResetting(false);
     }
@@ -102,6 +107,8 @@ export const App: React.FC = () => {
       setShowSignIn(false);
       const updated = await fetchReviewerStatus();
       setReviewerAuth(updated);
+    } catch {
+      setSignInError("Could not sign in. Please retry.");
     } finally {
       setSignInBusy(false);
     }
@@ -117,114 +124,86 @@ export const App: React.FC = () => {
     setActivePreview(preview);
     await loadAll();
     setTab("planner");
+    window.scrollTo(0, 0);
   };
 
   return (
     <>
       <header className="app-header">
         <div className="header-inner">
-          <div className="header-top">
-            <div className="brand-wrap">
-              <div className="brand-mark" aria-hidden="true">
-                BW
-              </div>
-              <div>
-                <div className="brand-title">Buffer Product Workbench</div>
-                <div className="brand-sub">
-                  Independent local prototype · Notes 2.0 synthetic launch · Zero live posting
-                </div>
-              </div>
-            </div>
-            <div className="header-actions">
-              {reviewerAuth.authenticated ? (
-                <>
-                  <span className="pill pill-green">Reviewer: {reviewerAuth.reviewerName}</span>
-                  <button type="button" className="btn btn-sm" onClick={handleSignOut}>
-                    Sign Out
-                  </button>
-                </>
-              ) : (
-                <>
-                  <span className="pill">Preview-only</span>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => {
-                      setSignInError(null);
-                      setShowSignIn((v) => !v);
-                    }}
-                  >
-                    Reviewer Sign-In
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                className="btn btn-quiet btn-sm"
-                disabled={resetting}
-                onClick={handleReset}
-              >
-                {resetting ? "Resetting..." : "Reset Demo"}
-              </button>
-            </div>
+          <div className="brand-wrap">
+            <svg width="29" height="29" fill="currentColor" viewBox="0 0 32 32" aria-hidden="true">
+              <path d="m16 2 15 7-15 7L1 9zm-11 12 11 5 11-5 4 2-15 7-15-7zm0 7 11 5 11-5 4 2-15 7-15-7z" />
+            </svg>
+            <span className="brand-title">Buffer</span>
+            <small>Local demo</small>
           </div>
-
-          <nav className="nav-tabs" aria-label="Workbench sections">
-            <button
-              type="button"
-              className={`nav-tab ${tab === "planner" ? "active" : ""}`}
-              onClick={() => setTab("planner")}
-            >
-              Queue Planner
-            </button>
-            <button
-              type="button"
-              className={`nav-tab ${tab === "campaign" ? "active" : ""}`}
-              onClick={() => setTab("campaign")}
-            >
-              Campaign Review
-              {campaign && campaign.summary.needsReapproval > 0 && (
-                <span className="nav-dot" aria-label={`${campaign.summary.needsReapproval} needs re-approval`}>
-                  {campaign.summary.needsReapproval}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              className={`nav-tab ${tab === "experiments" ? "active" : ""}`}
-              onClick={() => setTab("experiments")}
-            >
-              Content Experiments
-            </button>
+          <nav className="nav-tabs" aria-label="Launch workspace">
+            {(["planner", "campaign", "experiments"] as const).map((key, i) => (
+              <button
+                key={key}
+                data-testid={"tab-" + key}
+                aria-current={tab === key ? "page" : undefined}
+                className={"nav-tab " + (tab === key ? "active" : "")}
+                onClick={() => {
+                  setTab(key);
+                  setShowSignIn(false);
+                  window.scrollTo(0, 0);
+                }}
+              >
+                {["Queue", "Campaign", "Experiments"][i]}
+              </button>
+            ))}
           </nav>
+          <div className="header-actions">
+            {reviewerAuth.authenticated ? (
+              <>
+                <span className="pill pill-green">{reviewerAuth.reviewerName}</span>
+                <button type="button" className="btn btn-sm" onClick={handleSignOut}>
+                  Sign Out
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setSignInError(null);
+                    setShowSignIn((v) => !v);
+                  }}
+                >
+                  Reviewer sign-in
+                </button>
+              </>
+            )}
+            <button type="button" className="btn btn-quiet btn-sm" disabled={resetting} onClick={handleReset}>
+              {resetting ? "Resetting..." : "Reset demo"}
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="main-container">
+      <main className="main-container" key={generation}>
         {showSignIn && !reviewerAuth.authenticated && (
           <div className="card">
             <div className="card-header">
               <div>
-                <h2 className="card-title">Authenticated Reviewer Sign-In</h2>
+                <h2 className="card-title">Reviewer sign-in</h2>
                 <p className="card-sub">
-                  Ordinary page loads start in preview-only mode. Enter the operator-provisioned{" "}
-                  <code className="mono">BUFFER_REVIEWER_PASSCODE</code> to authorize Apply grants.
+                  Enter the local passcode to apply a reviewed queue plan. No posts go live.
                 </p>
               </div>
-              <button
-                type="button"
-                className="btn btn-quiet btn-sm"
-                onClick={() => setShowSignIn(false)}
-              >
+              <button type="button" className="btn btn-quiet btn-sm" onClick={() => setShowSignIn(false)}>
                 Close
               </button>
             </div>
             {!reviewerAuth.signInConfigured ? (
               <div className="banner banner-amber">
                 <div>
-                  <strong>Preview-only server:</strong>{" "}
-                  <code className="mono">BUFFER_REVIEWER_PASSCODE</code> is not set in the server
-                  environment. You can still browse and generate previews; Apply stays disabled.
+                  <strong>Preview-only server:</strong> <code className="mono">BUFFER_REVIEWER_PASSCODE</code>{" "}
+                  is not set in the server environment. You can still browse and generate previews; Apply
+                  stays disabled.
                 </div>
               </div>
             ) : (
@@ -294,15 +273,16 @@ export const App: React.FC = () => {
             queueState={queueState}
             activePreview={activePreview}
             reviewerAuth={reviewerAuth}
-            onRequestSignIn={() => setShowSignIn(true)}
+            onRequestSignIn={() => {
+              setShowSignIn(true);
+              window.scrollTo(0, 0);
+            }}
             onSelectPreview={setActivePreview}
             onRefreshState={loadAll}
           />
         )}
 
-        {tab === "campaign" && campaign && (
-          <CampaignReviewTab campaign={campaign} onRefresh={loadAll} />
-        )}
+        {tab === "campaign" && campaign && <CampaignReviewTab campaign={campaign} onRefresh={loadAll} />}
 
         {tab === "experiments" && experiments.length > 0 && (
           <ContentExperimentsTab

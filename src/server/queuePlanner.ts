@@ -308,10 +308,12 @@ export class QueuePlannerService {
       const currentCount = occupiedCount.get(occKey(p.channel, p.scheduledDate)) ?? 0;
       const overCap = currentCount >= cap;
 
-      if (!onBlocked && !outsideTagDay && !overCap) {
+      const occupied = occupiedTimes.get(occKey(p.channel, p.scheduledDate))?.has(p.scheduledTime);
+      if (!onBlocked && !outsideTagDay && !overCap && !occupied) {
         reserve(p.channel, p.scheduledDate, p.scheduledTime);
       } else {
         const reasons: string[] = [];
+        if (occupied) reasons.push("Another post occupies this time");
         if (onBlocked) reasons.push(`${dateLabel(p.scheduledDate)} is blocked`);
         if (outsideTagDay) reasons.push(`tag '${p.tag}' disallows ${dateLabel(p.scheduledDate)}`);
         if (overCap) {
@@ -337,7 +339,8 @@ export class QueuePlannerService {
         ...(chRuleMap.get(p.channel)?.defaultSlots ?? ["09:00", "15:00"]),
         "11:00",
         "13:00",
-        "17:00"
+        "17:00",
+        "16:30"
       ];
 
       const origIdx = allDates.indexOf(p.scheduledDate as (typeof allDates)[number]);
@@ -367,7 +370,11 @@ export class QueuePlannerService {
           continue;
         }
         const usedTimes = occupiedTimes.get(occKey(p.channel, d)) ?? new Set<string>();
-        const freeTime = preferredTimes.find((t) => !usedTimes.has(t)) ?? "16:30";
+        const freeTime = preferredTimes.find((t) => !usedTimes.has(t));
+        if (!freeTime) {
+          rejections.push(dateLabel(d) + " has no open time slots");
+          continue;
+        }
         chosen = { date: d, time: freeTime };
         break;
       }

@@ -149,7 +149,9 @@ summary:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: color 0.12s ease, border-color 0.12s ease;
+  transition:
+    color 0.12s ease,
+    border-color 0.12s ease;
 }
 
 .nav-tab:hover {
@@ -261,7 +263,9 @@ summary:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
 }
 
 .btn:hover:not(:disabled) {
@@ -840,5 +844,97 @@ details[open] .summary-left::before {
   }
   .week-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.header-inner,
+.main-container {
+  width: min(1160px, calc(100% - 64px));
+  padding: 0;
+  margin: auto;
+}
+.main-container {
+  padding: 24px 0 40px;
+}
+.header-inner {
+  min-height: 69px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.brand-wrap {
+  color: #1d3330;
+  gap: 7px;
+}
+.brand-wrap .brand-title {
+  font: 600 24px var(--font-heading);
+  letter-spacing: -1px;
+}
+.brand-wrap small {
+  color: var(--muted);
+  font-size: 12px;
+  margin-left: 7px;
+}
+.header-actions .btn {
+  border-radius: 30px;
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+.nav-tabs {
+  margin: 0;
+  background: #f6f5f2;
+  border-radius: 27px;
+  gap: 2px;
+  padding: 4px;
+}
+.nav-tabs .nav-tab {
+  padding: 9px 17px;
+  border: 0;
+  border-radius: 24px;
+  color: #354c47;
+  font: 600 15px var(--font-heading);
+}
+.nav-tabs .nav-tab.active {
+  background: #b0ec9c;
+  color: #163c29;
+}
+@media (max-width: 930px) {
+  .main-container,
+  .header-inner {
+    width: calc(100% - 28px);
+  }
+  .header-inner {
+    flex-wrap: wrap;
+    padding: 10px 0;
+  }
+  .brand-wrap small,
+  .header-actions .pill {
+    display: none;
+  }
+  .nav-tabs {
+    width: 100%;
+    order: 3;
+  }
+  .nav-tabs .nav-tab {
+    flex: 1;
+    justify-content: center;
+    padding: 8px 3px;
+    font-size: 14px;
+  }
+  .main-container form > div:first-child {
+    grid-template-columns: 1fr !important;
+  }
+  .header-actions .btn {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
   }
 }

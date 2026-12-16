@@ -1,5 +1,7 @@
 # Buffer Product Workbench
 
+[Watch the 2:59 demo](https://drive.google.com/file/d/1yYA1yS49pP-nFB4QViiF3H29AWkfQBBS/view)
+
 This is an independent TypeScript + React prototype I built around three practical workflows that show up when social teams — and MCP agents — coordinate a real multi-channel launch in Buffer (**Notes 2.0 Launch** across LinkedIn, Instagram, and Threads).
 
 Everything runs locally on **Node.js 22+** with persistent SQLite (`node:sqlite`, WAL mode), a local GraphQL API (`/graphql`), and a real local stdio MCP server (`src/mcp/server.ts`) sharing the exact same scheduling engine. Fonts (**Inter** for UI controls and **Figtree** for headings) are bundled locally via `@fontsource` with their SIL OFL licenses in `docs/licenses/`, so all screens render cleanly with zero remote font requests. All channels, posts, approvals, and metrics are synthetic — nothing calls live Buffer or social APIs, and nothing ever posts or publishes.
